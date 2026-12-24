@@ -1,0 +1,330 @@
+:root {
+  --bg: #0f172a;
+  --panel: #1e293b;
+  --panel-border: #334155;
+  --btn: #273449;
+  --btn-hover: #334155;
+  --btn-active: #475569;
+  --card-bg: #164e63;
+  --card-hover: #155e75;
+  --card-border: #22d3ee;
+  --accent: #38bdf8;
+  --green: #22c55e;
+  --green-bg: #14532d;
+  --amber: #f59e0b;
+  --amber-bg: #451a03;
+  --red: #ef4444;
+  --red-bg: #450a0a;
+  --text: #f8fafc;
+  --muted: #94a3b8;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+}
+
+.app {
+  width: 100%;
+  max-width: 980px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  letter-spacing: 0.01em;
+}
+
+.subtitle {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+/* Number Slots */
+.slots {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.slot {
+  min-height: 76px;
+  border-radius: 14px;
+  border: 2px solid var(--panel-border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 1.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 0.06s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.slot:active {
+  transform: scale(0.97);
+}
+
+.slot-idx {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 2px;
+}
+
+.slot.filled {
+  border-color: var(--green);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.slot.active {
+  border-color: var(--amber);
+  background: rgba(245, 158, 11, 0.18);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25);
+}
+
+/* Keyboards grid */
+.boards {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 16px;
+}
+
+.boards.keypad-hidden {
+  grid-template-columns: 1fr;
+}
+
+@media (max-width: 740px) {
+  .boards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+button.toggle-btn {
+  padding: 8px 14px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border);
+  background: var(--btn);
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition: background 0.1s ease, border-color 0.1s ease;
+}
+
+button.toggle-btn:hover {
+  background: var(--btn-hover);
+  border-color: var(--accent);
+}
+
+button.key {
+  min-height: 60px;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: var(--btn);
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition: transform 0.05s ease, background 0.1s ease, border-color 0.1s ease;
+}
+
+button.key:hover {
+  background: var(--btn-hover);
+}
+
+button.key:active {
+  transform: scale(0.95);
+  background: var(--btn-active);
+}
+
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 560px) {
+  .boards.keypad-hidden .cards-grid {
+    grid-template-columns: repeat(7, 1fr);
+  }
+}
+
+button.key.card {
+  background: var(--card-bg);
+  border-color: rgba(34, 211, 238, 0.45);
+  color: #e0f2fe;
+}
+
+button.key.card:hover {
+  background: var(--card-hover);
+  border-color: var(--card-border);
+}
+
+.actions-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-top: auto;
+}
+
+button.key.action {
+  min-height: 56px;
+  font-size: 1.05rem;
+}
+
+button.key.bksp,
+button.key.rand {
+  background: var(--amber-bg);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+button.key.clear {
+  background: var(--red-bg);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+}
+
+button.key.solve,
+button.key.next {
+  background: var(--green-bg);
+  border-color: rgba(34, 197, 94, 0.6);
+  color: #bbf7d0;
+}
+
+.keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+/* Solutions */
+.solutions-panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sol-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sol-status {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.sol-status.ok { color: var(--green); }
+.sol-status.none { color: var(--red); }
+.sol-status.idle { color: var(--muted); }
+
+.status-hint {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.sol-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.sol-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid var(--panel-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sol-num {
+  font-size: 0.8rem;
+  color: var(--muted);
+  min-width: 24px;
+}

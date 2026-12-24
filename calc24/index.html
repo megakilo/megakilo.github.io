@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Calc 24 — Touch Solver</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="app">
+    <header>
+      <h1>Calc 24</h1>
+      <span class="subtitle">Touch Keyboard &middot; Positive factors only (a &minus; b &gt; 0)</span>
+    </header>
+
+    <section class="slots" id="slots" aria-label="Selected numbers"></section>
+
+    <section class="boards keypad-hidden" id="boards">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Cards (1&ndash;13) &mdash; 1 tap per card</div>
+          <button
+            class="toggle-btn"
+            id="toggleKeypadBtn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="keypadPanel"
+          >&#9656; Any-Number Keypad</button>
+        </div>
+        <div class="cards-grid" id="cardsGrid"></div>
+        <div class="actions-grid">
+          <button class="key action bksp" data-action="bksp" type="button">&larr; Bksp</button>
+          <button class="key action clear" data-action="clear" type="button">Clear</button>
+          <button class="key action rand" data-action="rand" type="button">Rand</button>
+          <button class="key action solve" data-action="solve" type="button">Solve</button>
+        </div>
+      </div>
+
+      <div class="panel" id="keypadPanel" hidden>
+        <div class="panel-title">Keypad (any number)</div>
+        <div class="keypad-grid" id="keypadGrid"></div>
+      </div>
+    </section>
+
+    <section class="solutions-panel">
+      <div class="sol-header">
+        <div class="sol-status idle" id="solStatus">Tap 4 cards or enter 4 numbers</div>
+        <div class="status-hint" id="statusHint">Keyboard shortcuts: 0-9 . Space/Enter Bksp c=Clear r=Rand</div>
+      </div>
+      <ul class="sol-list" id="solList"></ul>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>
