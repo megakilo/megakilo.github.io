@@ -13,6 +13,7 @@
 
   const AI_PLAYER = 1; // the human always moves first
   const AI_DELAY_MS = 400;
+  const HARD_TIME_LIMIT_MS = 1500;
 
   let state = null;
   let mode = 'pvp';      // 'pvp' | 'ai'
@@ -21,6 +22,9 @@
   let aiBadTurns = 0;
   let aiThinking = false;
   let aiTimer = null;
+  let aiWorker = null;
+  let workerUnavailable = false;
+  let aiRequestId = 0;
   let selected = null;   // index of the selected face-up piece
   let legalMoves = [];
   let lastMove = null;
@@ -160,32 +164,97 @@
     maybeAITurn();
   }
 
+  function applyAIResult(expectedState, reqId, res) {
+    if (state !== expectedState || reqId !== aiRequestId) return;
+    aiThinking = false;
+    if (res.score <= -BanqiAI.RESIGN_THRESHOLD) aiBadTurns++;
+    else aiBadTurns = 0;
+    if (res.resign) {
+      doMove({ type: 'resign' });
+    } else if (res.move) {
+      doMove(res.move);
+    }
+  }
+
+  function cancelAI() {
+    clearTimeout(aiTimer);
+    aiTimer = null;
+    aiRequestId++;
+    if (aiThinking && aiWorker) {
+      aiWorker.terminate();
+      aiWorker = null;
+    }
+    aiThinking = false;
+  }
+
+  function ensureWorker() {
+    if (workerUnavailable || typeof Worker === 'undefined') return null;
+    if (!aiWorker) {
+      try {
+        aiWorker = new Worker('ai-worker.js');
+      } catch (_) {
+        workerUnavailable = true;
+        return null;
+      }
+    }
+    return aiWorker;
+  }
+
+  function runAISync(expectedState, reqId, opts) {
+    aiTimer = setTimeout(() => {
+      if (state !== expectedState || reqId !== aiRequestId) return;
+      const res = BanqiAI.chooseMoveDetailed(state, opts);
+      applyAIResult(expectedState, reqId, res);
+    }, AI_DELAY_MS);
+  }
+
   function maybeAITurn() {
     if (mode !== 'ai' || state.result || state.turn !== AI_PLAYER) return;
     aiThinking = true;
     const s = state;
-    aiTimer = setTimeout(() => {
-      if (state !== s) return; // a new game was started meanwhile
-      const res = BanqiAI.chooseMoveDetailed(state, {
-        depth: aiDepth,
-        allowResign: allowAIResign,
-        badTurns: aiBadTurns + 1,
-        minBadTurns: 2,
-      });
-      aiThinking = false;
-      if (res.score <= -BanqiAI.RESIGN_THRESHOLD) aiBadTurns++;
-      else aiBadTurns = 0;
-      if (res.resign) {
-        doMove({ type: 'resign' });
-      } else if (res.move) {
-        doMove(res.move);
+    const reqId = ++aiRequestId;
+    const opts = {
+      depth: aiDepth,
+      timeLimitMs: aiDepth >= 5 ? HARD_TIME_LIMIT_MS : 0,
+      allowResign: allowAIResign,
+      badTurns: aiBadTurns + 1,
+      minBadTurns: 2,
+    };
+
+    const worker = ensureWorker();
+    if (!worker) {
+      runAISync(s, reqId, opts);
+      return;
+    }
+
+    const startedAt = performance.now();
+    worker.onmessage = (e) => {
+      if (e.data.id !== reqId || state !== s) return;
+      if (e.data.error) {
+        workerUnavailable = true;
+        runAISync(s, reqId, opts);
+        return;
       }
-    }, AI_DELAY_MS);
+      const remaining = Math.max(0, AI_DELAY_MS - (performance.now() - startedAt));
+      if (remaining > 0) {
+        aiTimer = setTimeout(() => applyAIResult(s, reqId, e.data.res), remaining);
+      } else {
+        applyAIResult(s, reqId, e.data.res);
+      }
+    };
+    worker.onerror = () => {
+      // Fallback cleanly (e.g. if opened over file:// where workers may be blocked).
+      workerUnavailable = true;
+      if (aiWorker) { aiWorker.terminate(); aiWorker = null; }
+      if (state === s && reqId === aiRequestId) {
+        runAISync(s, reqId, opts);
+      }
+    };
+    worker.postMessage({ id: reqId, state: s, opts });
   }
 
   function newGame() {
-    clearTimeout(aiTimer);
-    aiThinking = false;
+    cancelAI();
     aiBadTurns = 0;
     state = B.createGame();
     selected = null;
