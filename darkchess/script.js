@@ -61,14 +61,53 @@
 
   // The engine board is 4 rows x 8 cols; display it vertically (8 rows x 4
   // cols) by transposing: display cell d -> engine cell i.
+  const DISPLAY_COLS = B.ROWS; // 4
+  const DISPLAY_ROWS = B.COLS; // 8
   const cells = [];
+  const displayOrder = [];
+  let focusedDisplayIdx = 0;
+  let lastFocusedBeforeModal = null;
+
+  function setBoardFocus(d) {
+    if (d < 0 || d >= B.CELLS) return;
+    const prevEl = displayOrder[focusedDisplayIdx];
+    if (prevEl) prevEl.tabIndex = -1;
+    focusedDisplayIdx = d;
+    const nextEl = displayOrder[d];
+    if (nextEl) {
+      nextEl.tabIndex = 0;
+      nextEl.focus();
+    }
+  }
+
   for (let d = 0; d < B.CELLS; d++) {
     const i = (d % B.ROWS) * B.COLS + ((d / B.ROWS) | 0);
-    const div = document.createElement('div');
-    div.className = 'cell';
-    div.addEventListener('click', () => onCellClick(i));
-    boardEl.appendChild(div);
-    cells[i] = div;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cell';
+    btn.tabIndex = d === 0 ? 0 : -1;
+    btn.dataset.displayIndex = String(d);
+    btn.addEventListener('click', () => {
+      if (focusedDisplayIdx !== d) {
+        if (displayOrder[focusedDisplayIdx]) displayOrder[focusedDisplayIdx].tabIndex = -1;
+        focusedDisplayIdx = d;
+        btn.tabIndex = 0;
+      }
+      onCellClick(i);
+    });
+    btn.addEventListener('keydown', (e) => {
+      const dr = (d / DISPLAY_COLS) | 0;
+      const dc = d % DISPLAY_COLS;
+      if (e.key === 'ArrowRight') { e.preventDefault(); setBoardFocus(dr * DISPLAY_COLS + ((dc + 1) % DISPLAY_COLS)); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); setBoardFocus(dr * DISPLAY_COLS + ((dc + DISPLAY_COLS - 1) % DISPLAY_COLS)); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setBoardFocus(((dr + 1) % DISPLAY_ROWS) * DISPLAY_COLS + dc); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setBoardFocus(((dr + DISPLAY_ROWS - 1) % DISPLAY_ROWS) * DISPLAY_COLS + dc); }
+      else if (e.key === 'Home') { e.preventDefault(); setBoardFocus(dr * DISPLAY_COLS); }
+      else if (e.key === 'End') { e.preventDefault(); setBoardFocus(dr * DISPLAY_COLS + DISPLAY_COLS - 1); }
+    });
+    boardEl.appendChild(btn);
+    cells[i] = btn;
+    displayOrder[d] = btn;
   }
 
   function playerName(idx) {
@@ -179,13 +218,29 @@
           el.classList.add('last-to');
         }
       }
-      if (i === selected) el.classList.add('sel');
+      if (i === selected) {
+        el.classList.add('sel');
+        el.setAttribute('aria-pressed', 'true');
+      } else {
+        el.removeAttribute('aria-pressed');
+      }
       const tm = movesByTarget.get(i);
       if (tm) el.classList.add(tm.type === 'capture' ? 'capture-target' : 'target');
       if (!state.result && humansTurn
         && (tm || (p && (!p.faceUp || p.color === myColor)))) {
         el.classList.add('clickable');
       }
+
+      const dIdx = Number(el.dataset.displayIndex);
+      const dispRow = ((dIdx / DISPLAY_COLS) | 0) + 1;
+      const dispCol = (dIdx % DISPLAY_COLS) + 1;
+      let desc = `Row ${dispRow}, Column ${dispCol}: `;
+      if (!p) desc += 'Empty';
+      else if (!p.faceUp) desc += 'Face-down piece';
+      else desc += pieceTitle(p.color, p.rank);
+      if (i === selected) desc += ', selected';
+      if (tm) desc += tm.type === 'capture' ? ', legal capture' : ', legal move';
+      el.setAttribute('aria-label', desc);
     }
     animateLastMove = false;
     statusEl.textContent =
@@ -375,25 +430,58 @@
     if (modeChosen) maybeAITurn();
   }
 
-  function openModePicker() {
-    if (modeCancelBtn) modeCancelBtn.classList.toggle('hidden', !modeChosen);
-    modePicker.classList.remove('hidden');
+  function getModalFocusables() {
+    return Array.from(
+      modePicker.querySelectorAll('button:not(.hidden), input:not([disabled])')
+    );
   }
 
-  function closeModePicker() {
+  function openModePicker() {
+    lastFocusedBeforeModal = document.activeElement;
+    if (modeCancelBtn) modeCancelBtn.classList.toggle('hidden', !modeChosen);
+    modePicker.classList.remove('hidden');
+    const first = getModalFocusables()[0];
+    if (first) first.focus();
+  }
+
+  function closeModePicker(restoreFocus = true) {
     if (!modeChosen) return;
     modePicker.classList.add('hidden');
+    if (restoreFocus && lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+      lastFocusedBeforeModal.focus();
+    }
   }
 
   newGameBtn.addEventListener('click', newGame);
   modeBtn.addEventListener('click', openModePicker);
-  if (modeCancelBtn) modeCancelBtn.addEventListener('click', closeModePicker);
+  if (modeCancelBtn) modeCancelBtn.addEventListener('click', () => closeModePicker(true));
   modePicker.addEventListener('click', (e) => {
-    if (e.target === modePicker) closeModePicker();
+    if (e.target === modePicker) closeModePicker(true);
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !modePicker.classList.contains('hidden')) {
-      closeModePicker();
+    const modalOpen = !modePicker.classList.contains('hidden');
+    if (modalOpen) {
+      if (e.key === 'Escape') {
+        closeModePicker(true);
+      } else if (e.key === 'Tab') {
+        const focusables = getModalFocusables();
+        if (focusables.length) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+      return;
+    }
+    if (e.key === 'Escape' && selected !== null) {
+      selected = null;
+      render();
     }
   });
   for (const btn of modePicker.querySelectorAll('button[data-mode]')) {
@@ -404,8 +492,11 @@
       modeChosen = true;
       modePicker.classList.add('hidden');
       newGame();
+      if (displayOrder[focusedDisplayIdx]) displayOrder[focusedDisplayIdx].focus();
     });
   }
 
   newGame();
+  const initialFocus = getModalFocusables()[0];
+  if (initialFocus) initialFocus.focus();
 })();

@@ -20,12 +20,12 @@
       <div id="mode-badge" class="mode-badge hidden"></div>
     </header>
 
-    <div class="tray" id="tray-top"></div>
-    <div id="board" aria-label="Banqi board"></div>
-    <div class="tray" id="tray-bottom"></div>
+    <div class="tray" id="tray-top" aria-label="Captured pieces"></div>
+    <div id="board" role="grid" aria-label="Banqi board"></div>
+    <div class="tray" id="tray-bottom" aria-label="Captured pieces"></div>
 
-    <div id="status">Player 1: flip any piece to start</div>
-    <div id="sub-status"></div>
+    <div id="status" role="status" aria-live="polite">Player 1: flip any piece to start</div>
+    <div id="sub-status" aria-live="polite"></div>
 
     <div class="controls">
       <button id="new-game-btn">New Game</button>
@@ -52,9 +52,9 @@
   </main>
 
   <!-- Game mode picker overlay -->
-  <div id="mode-picker">
+  <div id="mode-picker" role="dialog" aria-modal="true" aria-labelledby="mode-picker-title">
     <div class="picker-card">
-      <h2>Choose Game Mode</h2>
+      <h2 id="mode-picker-title">Choose Game Mode</h2>
       <div class="picker-buttons">
         <button data-mode="pvp">Two Players</button>
         <button data-mode="ai-normal">vs Computer — Normal</button>
