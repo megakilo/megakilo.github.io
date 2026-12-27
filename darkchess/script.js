@@ -10,17 +10,38 @@
   const trayBottom = document.getElementById('tray-bottom');
   const newGameBtn = document.getElementById('new-game-btn');
   const modeBtn = document.getElementById('mode-btn');
+  const pieceStyleBtn = document.getElementById('piece-style-btn');
   const modePicker = document.getElementById('mode-picker');
   const modeCancelBtn = document.getElementById('mode-cancel-btn');
   const aiFirstToggle = document.getElementById('ai-first-toggle');
   const aiResignToggle = document.getElementById('ai-resign-toggle');
+  const ruleGlyphs = Array.from(document.querySelectorAll('.rule-glyph[data-rank]'));
 
   const AI_DELAY_MS = 400;
   const HARD_TIME_LIMIT_MS = 1500;
   const DRAW_WARN_THRESHOLD = 20;
 
+  // Monochrome inline SVG icons indexed by rank (0=Soldier .. 6=General) for symbol mode.
+  const PIECE_SVGS = [
+    // 0: Soldier (Pawn)
+    '<svg class="piece-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="6.8" r="3.1"/><rect x="8.5" y="10.4" width="7" height="1.9" rx="0.9"/><path d="M9.5 12.6L8 17.5h8l-1.5-4.9z M6.2 18.2h11.6a1.2 1.2 0 0 1 1.2 1.2v1.1H5v-1.1a1.2 1.2 0 0 1 1.2-1.2z"/></svg>',
+    // 1: Cannon (Artillery)
+    '<svg class="piece-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5.2 12.3l11.6-6.2a1.1 1.1 0 0 1 1.5.5l1.1 2a1.1 1.1 0 0 1-.5 1.5L9.2 15.6z"/><circle cx="20.4" cy="5.6" r="1.4"/><path d="M4.5 15.2l3.8-1.4 1.2 2.2-4.6 2.6a1 1 0 0 1-1.4-.4l-.2-.4a1.6 1.6 0 0 1 1.2-2.6z"/><path fill-rule="evenodd" d="M12.2 12a4.4 4.4 0 1 0 0 8.8 4.4 4.4 0 0 0 0-8.8zm0 2.1a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6z"/><circle cx="12.2" cy="16.4" r="1.1"/></svg>',
+    // 2: Horse (Knight)
+    '<svg class="piece-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 19.5H6v-1.2a1.2 1.2 0 0 1 1.2-1.2h9.6a1.2 1.2 0 0 1 1.2 1.2v1.2z M8 16.5c.3-2.8 1.9-4.5 3.4-5.7-.9.1-1.9.6-2.9 1.3-.6.4-1.4.2-1.8-.4l-.7-1.1c-.4-.6-.2-1.4.4-1.8l3.7-2.7L10 4.2a.8.8 0 0 1 1.3-.6l1.7 1.2c2.9.6 4.7 3.1 4.7 6.5 0 2-.5 3.8-1.2 5.2H8z"/></svg>',
+    // 3: Chariot (Rook)
+    '<svg class="piece-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.5 4.5h2.5v2.2h1.8V4.5h2.4v2.2H15V4.5h2.5v4.8l-1.7 1.5v5.7h1.2a1.2 1.2 0 0 1 1.2 1.2v1.8H5.8v-1.8a1.2 1.2 0 0 1 1.2-1.2h1.2v-5.7L6.5 9.3V4.5z"/></svg>',
+    // 4: Elephant
+    '<svg class="piece-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M4.6 13.5c-.6-.6-.8-1.5-.6-2.4.5-2.6 2.8-4.6 5.9-4.6h3.2c2.4 0 4.3 1.6 4.8 3.8l.8 3.3c.2.8.6 1.2 1.2 1.2.4 0 .7-.3.7-.7 0-.3-.1-.5-.3-.7l1.2-1c.6.5.9 1.2.9 2 0 1.4-1.1 2.4-2.6 2.4-1.6 0-2.6-1-3-2.8l-.4-1.6c-.4.7-1 1.2-1.8 1.5V19h-2.8v-3.4H8.6V19H5.8v-4.2c-.5-.3-.9-.7-1.2-1.3zm9.9-3.9a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z"/></svg>',
+    // 5: Advisor (Guard Shield)
+    '<svg class="piece-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 3.6l7.2 2.8v5.2c0 4.6-3 7.8-7.2 9.2-4.2-1.4-7.2-4.6-7.2-9.2V6.4L12 3.6zm0 4.1l-1.1 2.8-2.8 1.1 2.8 1.1 1.1 2.8 1.1-2.8 2.8-1.1-2.8-1.1-1.1-2.8z"/></svg>',
+    // 6: General (Crown)
+    '<svg class="piece-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.2 16.2L3 7.8l4.7 3.4L12 5.4l4.3 5.8L21 7.8l-1.2 8.4H4.2z M4.6 17.6h14.8v2.2H4.6z"/><circle cx="12" cy="4.2" r="1.2"/><circle cx="3" cy="6.6" r="1.1"/><circle cx="21" cy="6.6" r="1.1"/></svg>',
+  ];
+
   let state = null;
   let mode = 'pvp';      // 'pvp' | 'ai'
+  let pieceStyle = 'chars'; // 'chars' | 'symbols'
   let aiDepth = 2;
   let aiPlayer = 1;      // 1 = human moves first, 0 = computer moves first
   let aiMovesFirstPref = false;
@@ -43,6 +64,8 @@
     if (savedResign !== null) allowAIResign = savedResign === 'true';
     const savedFirst = localStorage.getItem('banqi-ai-first');
     if (savedFirst !== null) aiMovesFirstPref = savedFirst === 'true';
+    const savedStyle = localStorage.getItem('banqi-piece-style');
+    if (savedStyle === 'symbols' || savedStyle === 'chars') pieceStyle = savedStyle;
   } catch (_) {}
   if (aiResignToggle) {
     aiResignToggle.checked = allowAIResign;
@@ -125,7 +148,33 @@
   }
 
   function pieceShort(color, rank) {
+    if (pieceStyle === 'symbols') {
+      return `${B.COLOR_NAMES[color]} ${B.RANK_NAMES[rank]}`;
+    }
     return `${B.COLOR_NAMES[color]} ${B.RANK_NAMES[rank]} ${B.PIECE_CHARS[color][rank]}`;
+  }
+
+  function renderPieceGlyph(el, color, rank) {
+    if (pieceStyle === 'symbols') {
+      el.innerHTML = PIECE_SVGS[rank];
+    } else {
+      el.textContent = B.PIECE_CHARS[color][rank];
+    }
+  }
+
+  function updatePieceStyleUI() {
+    if (pieceStyleBtn) {
+      pieceStyleBtn.textContent = pieceStyle === 'symbols' ? 'Style: Symbols' : 'Style: 漢字';
+      pieceStyleBtn.setAttribute('aria-pressed', String(pieceStyle === 'symbols'));
+    }
+    for (const el of ruleGlyphs) {
+      const rank = Number(el.dataset.rank);
+      if (pieceStyle === 'symbols') {
+        el.innerHTML = PIECE_SVGS[rank];
+      } else {
+        el.textContent = `${B.PIECE_CHARS.r[rank]}/${B.PIECE_CHARS.b[rank]}`;
+      }
+    }
   }
 
   function updateModeBadge() {
@@ -194,7 +243,7 @@
         const d = document.createElement('div');
         if (p.faceUp) {
           d.className = `piece faceup ${p.color}`;
-          d.textContent = B.PIECE_CHARS[p.color][p.rank];
+          renderPieceGlyph(d, p.color, p.rank);
           d.title = pieceTitle(p.color, p.rank);
         } else {
           d.className = 'piece facedown';
@@ -282,7 +331,7 @@
     for (const rank of sorted) {
       const m = document.createElement('span');
       m.className = `mini ${color}`;
-      m.textContent = B.PIECE_CHARS[color][rank];
+      renderPieceGlyph(m, color, rank);
       m.title = pieceTitle(color, rank);
       el.appendChild(m);
     }
@@ -454,6 +503,14 @@
 
   newGameBtn.addEventListener('click', newGame);
   modeBtn.addEventListener('click', openModePicker);
+  if (pieceStyleBtn) {
+    pieceStyleBtn.addEventListener('click', () => {
+      pieceStyle = pieceStyle === 'symbols' ? 'chars' : 'symbols';
+      try { localStorage.setItem('banqi-piece-style', pieceStyle); } catch (_) {}
+      updatePieceStyleUI();
+      if (state) render();
+    });
+  }
   if (modeCancelBtn) modeCancelBtn.addEventListener('click', () => closeModePicker(true));
   modePicker.addEventListener('click', (e) => {
     if (e.target === modePicker) closeModePicker(true);
@@ -491,11 +548,13 @@
       aiDepth = m === 'ai-hard' ? 5 : 2;
       modeChosen = true;
       modePicker.classList.add('hidden');
-      newGame();
+      updatePieceStyleUI();
+  newGame();
       if (displayOrder[focusedDisplayIdx]) displayOrder[focusedDisplayIdx].focus();
     });
   }
 
+  updatePieceStyleUI();
   newGame();
   const initialFocus = getModalFocusables()[0];
   if (initialFocus) initialFocus.focus();

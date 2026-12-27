@@ -212,6 +212,25 @@ h1 {
 .piece.faceup.r { color: var(--red); text-shadow: 0 0 1px var(--red); }
 .piece.faceup.b { color: var(--black); text-shadow: 0 0 1px var(--black); }
 
+.piece-icon {
+  width: 68%;
+  height: 68%;
+  display: block;
+  pointer-events: none;
+}
+
+.tray .mini .piece-icon {
+  width: 74%;
+  height: 74%;
+}
+
+.rule-glyph .piece-icon {
+  width: 1.15em;
+  height: 1.15em;
+  display: inline-block;
+  vertical-align: -0.2em;
+}
+
 .piece.facedown {
   background: radial-gradient(circle at 35% 30%, #ffffff26 0%, transparent 45%), var(--piece-back);
   border: 2px solid var(--piece-back-edge);
@@ -280,6 +299,8 @@ h1 {
 .controls {
   margin-top: 14px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 10px;
 }
 

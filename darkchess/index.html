@@ -30,6 +30,7 @@
     <div class="controls">
       <button id="new-game-btn">New Game</button>
       <button id="mode-btn">Change Mode</button>
+      <button id="piece-style-btn" type="button" title="Switch between Chinese characters and symbols">Style: 漢字</button>
     </div>
 
     <details class="rules">
@@ -39,8 +40,13 @@
           <strong>move</strong> one of your face-up pieces one square up/down/left/right, or
           <strong>capture</strong> an adjacent enemy face-up piece.</li>
         <li>The color of the first piece flipped belongs to the player who flipped it.</li>
-        <li>Capture ranking: General 帥/將 &gt; Advisor 仕/士 &gt; Elephant 相/象 &gt; Chariot 俥/車 &gt;
-          Horse 傌/馬 &gt; Cannon 炮/砲 &gt; Soldier 兵/卒. A piece captures equal or lower rank —
+        <li>Capture ranking: General <span class="rule-glyph" data-rank="6">帥/將</span> &gt;
+          Advisor <span class="rule-glyph" data-rank="5">仕/士</span> &gt;
+          Elephant <span class="rule-glyph" data-rank="4">相/象</span> &gt;
+          Chariot <span class="rule-glyph" data-rank="3">俥/車</span> &gt;
+          Horse <span class="rule-glyph" data-rank="2">傌/馬</span> &gt;
+          Cannon <span class="rule-glyph" data-rank="1">炮/砲</span> &gt;
+          Soldier <span class="rule-glyph" data-rank="0">兵/卒</span>. A piece captures equal or lower rank —
           except the General cannot capture Soldiers, and Soldiers can capture the General.</li>
         <li>Cannons capture differently: they jump over exactly one piece (any piece) along a row or column
           and can take <em>any</em> enemy face-up piece behind it. They cannot capture adjacent pieces.</li>
