@@ -9,6 +9,7 @@
   const newGameBtn = document.getElementById('new-game-btn');
   const modeBtn = document.getElementById('mode-btn');
   const modePicker = document.getElementById('mode-picker');
+  const aiResignToggle = document.getElementById('ai-resign-toggle');
 
   const AI_PLAYER = 1; // the human always moves first
   const AI_DELAY_MS = 400;
@@ -16,11 +17,25 @@
   let state = null;
   let mode = 'pvp';      // 'pvp' | 'ai'
   let aiDepth = 2;
+  let allowAIResign = true;
+  let aiBadTurns = 0;
   let aiThinking = false;
   let aiTimer = null;
   let selected = null;   // index of the selected face-up piece
   let legalMoves = [];
   let lastMove = null;
+
+  try {
+    const savedResign = localStorage.getItem('banqi-ai-resign');
+    if (savedResign !== null) allowAIResign = savedResign === 'true';
+  } catch (_) {}
+  if (aiResignToggle) {
+    aiResignToggle.checked = allowAIResign;
+    aiResignToggle.addEventListener('change', () => {
+      allowAIResign = aiResignToggle.checked;
+      try { localStorage.setItem('banqi-ai-resign', String(allowAIResign)); } catch (_) {}
+    });
+  }
 
   // The engine board is 4 rows x 8 cols; display it vertically (8 rows x 4
   // cols) by transposing: display cell d -> engine cell i.
@@ -49,6 +64,9 @@
       if (state.result.winner === null) return `Draw — ${state.result.reason}.`;
       const w = state.result.winner;
       const verb = playerName(w) === 'You' ? 'win' : 'wins';
+      if (state.result.reason === 'resigned') {
+        return `${playerName(w)}${colorLabel(w)} ${verb} — ${playerName(1 - w)} resigned!`;
+      }
       return `${playerName(w)}${colorLabel(w)} ${verb} — opponent has ${state.result.reason}!`;
     }
     if (mode === 'ai' && state.turn === AI_PLAYER) return 'Computer is thinking…';
@@ -82,7 +100,7 @@
         }
         el.appendChild(d);
       }
-      if (lastMove && (lastMove.type === 'flip'
+      if (lastMove && lastMove.type !== 'resign' && (lastMove.type === 'flip'
         ? lastMove.index === i
         : lastMove.from === i || lastMove.to === i)) {
         el.classList.add('last');
@@ -148,15 +166,27 @@
     const s = state;
     aiTimer = setTimeout(() => {
       if (state !== s) return; // a new game was started meanwhile
-      const m = BanqiAI.chooseMove(state, { depth: aiDepth });
+      const res = BanqiAI.chooseMoveDetailed(state, {
+        depth: aiDepth,
+        allowResign: allowAIResign,
+        badTurns: aiBadTurns + 1,
+        minBadTurns: 2,
+      });
       aiThinking = false;
-      if (m) doMove(m);
+      if (res.score <= -BanqiAI.RESIGN_THRESHOLD) aiBadTurns++;
+      else aiBadTurns = 0;
+      if (res.resign) {
+        doMove({ type: 'resign' });
+      } else if (res.move) {
+        doMove(res.move);
+      }
     }, AI_DELAY_MS);
   }
 
   function newGame() {
     clearTimeout(aiTimer);
     aiThinking = false;
+    aiBadTurns = 0;
     state = B.createGame();
     selected = null;
     lastMove = null;

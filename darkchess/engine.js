@@ -171,7 +171,15 @@
     return moves;
   }
 
+  function resign(state, player = state.turn) {
+    if (state.result) return state;
+    state.result = { winner: 1 - player, reason: 'resigned' };
+    return state;
+  }
+
   function applyMove(state, move) {
+    if (state.result) return state;
+    if (move.type === 'resign') return resign(state, state.turn);
     const b = state.board;
     if (move.type === 'flip') {
       const p = b[move.index];
@@ -218,7 +226,7 @@
   const Banqi = {
     ROWS, COLS, CELLS, RANK, RANK_COUNTS, RANK_NAMES, PIECE_CHARS, COLOR_NAMES,
     DIRS, QUIET_PLY_LIMIT, CHASE_LIMIT,
-    createGame, getLegalMoves, applyMove, canCapture, cloneState, otherColor,
+    createGame, getLegalMoves, applyMove, resign, canCapture, cloneState, otherColor,
     pieceThreatens, updateChase, isChaseBlocked,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Banqi;

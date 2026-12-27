@@ -367,5 +367,42 @@ test('evaluate adjusts Soldier and General value based on remaining threats and 
   );
 });
 
+test('AI resignation triggers only when hopeless and enabled, never while hidden pieces remain', () => {
+  // 1) All pieces revealed, Red has only 1 Soldier vs Black General + Advisor + Chariot
+  //    Wait: Red Soldier CAN capture Black General, so use Red Soldier vs Black Advisor + Chariot + Elephant (zero counterplay + huge deficit).
+  const hopeless = emptyState(['b', 'r'], 1); // Red to move
+  hopeless.board[0] = { rank: B.RANK.SOLDIER, color: 'r', faceUp: true };
+  hopeless.board[10] = { rank: B.RANK.ADVISOR, color: 'b', faceUp: true };
+  hopeless.board[11] = { rank: B.RANK.CHARIOT, color: 'b', faceUp: true };
+  hopeless.board[12] = { rank: B.RANK.ELEPHANT, color: 'b', faceUp: true };
+  syncCaptured(hopeless);
+
+  // Disabled by default -> returns normal move
+  const mDisabled = AI.chooseMove(hopeless, { depth: 2, rng: seededRng(1) });
+  assert.notEqual(mDisabled.type, 'resign');
+
+  // Enabled -> resigns
+  const mEnabled = AI.chooseMove(hopeless, { depth: 2, allowResign: true, rng: seededRng(1) });
+  assert.deepEqual(mEnabled, { type: 'resign' });
+
+  // Applying resign ends game with opponent as winner
+  const afterResign = B.cloneState(hopeless);
+  B.applyMove(afterResign, mEnabled);
+  assert.deepEqual(afterResign.result, { winner: 0, reason: 'resigned' });
+
+  // 2) Same deficit, but with a face-down piece still on the board -> must NOT resign
+  const withHidden = B.cloneState(hopeless);
+  withHidden.board[31] = { rank: B.RANK.GENERAL, color: 'r', faceUp: false };
+  syncCaptured(withHidden);
+  const mHidden = AI.chooseMove(withHidden, { depth: 2, allowResign: true, rng: seededRng(1) });
+  assert.notEqual(mHidden.type, 'resign');
+
+  // 3) Near 40-quiet-ply draw -> must NOT resign
+  const nearDraw = B.cloneState(hopeless);
+  nearDraw.quietPlies = B.QUIET_PLY_LIMIT - 4;
+  const mNearDraw = AI.chooseMove(nearDraw, { depth: 2, allowResign: true, rng: seededRng(1) });
+  assert.notEqual(mNearDraw.type, 'resign');
+});
+
 console.log(`\nTotal: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

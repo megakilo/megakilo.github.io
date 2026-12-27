@@ -263,3 +263,20 @@ button:hover { opacity: 0.88; }
   flex-direction: column;
   gap: 10px;
 }
+
+.picker-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.picker-option input {
+  accent-color: var(--btn-bg);
+  cursor: pointer;
+}

@@ -22,6 +22,9 @@
   // Endgame predator-prey proximity weight (active once all pieces are revealed)
   // so the winning side actively corners smaller enemy pieces instead of shuffling.
   const PROXIMITY_WEIGHT = 0.035;
+  // Score threshold (with all pieces revealed) below which the AI considers the
+  // game hopelessly lost and eligible to resign.
+  const RESIGN_THRESHOLD = 15;
   // Max plies a quiescence search chases a capture sequence past the horizon.
   const QDEPTH = 6;
 
@@ -678,21 +681,88 @@
     return { bestMoves, bestVal };
   }
 
-  function chooseMove(state, opts = {}) {
+  // Whether `myColor` has any remaining face-up piece capable of capturing any
+  // remaining face-up enemy piece (a Cannon needs at least 3 pieces on the
+  // board to have a screen).
+  function hasCaptureCounterplay(state, myColor, oppColor) {
+    const b = state.board;
+    let totalPieces = 0;
+    const mine = [];
+    const opp = [];
+    for (let i = 0; i < B.CELLS; i++) {
+      const p = b[i];
+      if (!p) continue;
+      totalPieces++;
+      if (!p.faceUp) return true; // hidden piece could always create counterplay
+      if (p.color === myColor) mine.push(p);
+      else if (p.color === oppColor) opp.push(p);
+    }
+    if (opp.length === 0) return true;
+    for (let i = 0; i < mine.length; i++) {
+      const a = mine[i];
+      if (a.rank === B.RANK.CANNON) {
+        if (totalPieces >= 3) return true;
+        continue;
+      }
+      for (let j = 0; j < opp.length; j++) {
+        if (B.canCapture(a, opp[j])) return true;
+      }
+    }
+    return false;
+  }
+
+  // Decide whether the side to move should resign given its search `score`.
+  // Never resigns while face-down pieces could still turn the game around
+  // (except on a proven forced loss), nor when a 40-ply draw is imminent.
+  function shouldResign(state, score, opts = {}) {
+    if (!state || state.result || state.colors[0] === null) return false;
+    if (score <= -WIN / 2) return true; // proven forced loss
+
+    const pool = opts.pool || computePool(state);
+    let totalHidden = 0;
+    for (let r = 0; r < 7; r++) totalHidden += pool.r[r] + pool.b[r];
+    if (totalHidden > 0) return false;
+
+    // Don't resign when close to salvaging a 40-quiet-ply draw.
+    if (state.quietPlies >= B.QUIET_PLY_LIMIT - 8) return false;
+
+    const myColor = state.colors[state.turn];
+    const oppColor = B.otherColor(myColor);
+    const threshold = opts.resignThreshold ?? RESIGN_THRESHOLD;
+
+    // No remaining piece can capture any enemy piece while behind.
+    if (score <= -4 && !hasCaptureCounterplay(state, myColor, oppColor)) {
+      return true;
+    }
+
+    // Overwhelming deficit with all pieces face-up (require consecutiveBadTurns
+    // if the caller tracks streaks, default 1 so single-call checks work).
+    const minBadTurns = opts.minBadTurns ?? 1;
+    const badTurns = opts.badTurns ?? 1;
+    return score <= -threshold && badTurns >= minBadTurns;
+  }
+
+  function chooseMoveDetailed(state, opts = {}) {
     const maxDepth = opts.depth ?? 4;
     const rng = opts.rng ?? Math.random;
     const timeLimitMs = opts.timeLimitMs ?? 0;
     const moves = B.getLegalMoves(state);
-    if (moves.length === 0) return null;
+    if (moves.length === 0) return { move: null, score: -WIN, resign: false };
     if (state.colors[0] === null) {
       // Opening flip: nothing is known yet, pick any face-down piece.
-      return moves[Math.floor(rng() * moves.length)];
+      return { move: moves[Math.floor(rng() * moves.length)], score: 0, resign: false };
     }
-    if (moves.length === 1) return moves[0];
 
     const s = B.cloneState(state);
     const me = s.turn;
     const pool = computePool(s);
+
+    // Even when only 1 legal move exists, evaluate it if allowResign is enabled
+    // so we can detect forced losses or hopeless endgames accurately.
+    if (moves.length === 1 && !opts.allowResign) {
+      return { move: moves[0], score: evaluate(s, pool, me), resign: false };
+    }
+
     const [h1, h2] = computeHash(s, pool);
     curGen = (curGen + 1) & 0xffff;
     if (curGen === 0) {
@@ -745,12 +815,29 @@
     searchAborted = false;
 
     const bestMoves = result ? result.bestMoves : [moves[0]];
+    const bestVal = result ? result.bestVal : evaluate(s, pool, me);
     const chosen = bestMoves[Math.floor(rng() * bestMoves.length)];
     delete chosen._k;
-    return chosen;
+
+    const resign = Boolean(opts.allowResign) && shouldResign(state, bestVal, {
+      pool,
+      resignThreshold: opts.resignThreshold,
+      badTurns: opts.badTurns,
+      minBadTurns: opts.minBadTurns,
+    });
+    return { move: chosen, score: bestVal, resign };
   }
 
-  const BanqiAI = { chooseMove, evaluate, computePool, VALUES };
+  function chooseMove(state, opts = {}) {
+    const res = chooseMoveDetailed(state, opts);
+    if (res.resign) return { type: 'resign' };
+    return res.move;
+  }
+
+  const BanqiAI = {
+    chooseMove, chooseMoveDetailed, shouldResign, evaluate, computePool,
+    VALUES, RESIGN_THRESHOLD,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = BanqiAI;
   global.BanqiAI = BanqiAI;
 })(typeof window !== 'undefined' ? window : globalThis);
