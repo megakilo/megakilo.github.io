@@ -75,56 +75,176 @@
     return score;
   }
 
-  function appliedMove(state, move) {
-    const s = B.cloneState(state);
-    if (move.type === 'capture') s.quietPlies = 0; else s.quietPlies++;
-    s.board[move.to] = s.board[move.from];
-    s.board[move.from] = null;
-    B.updateChase(s, move);
-    s.turn = 1 - s.turn;
-    return s;
-  }
-
-  function appliedFlip(state, index, rank, color) {
-    const s = B.cloneState(state);
-    s.board[index] = { rank, color, faceUp: true };
-    s.quietPlies = 0;
-    B.updateChase(s, { type: 'flip', index });
-    s.turn = 1 - s.turn;
-    return s;
-  }
-
-  function orderMoves(state, moves) {
+  // Fast terminal check: anti-chase is waived if no other move exists, so
+  // any face-down piece, empty neighbor, or capture guarantees a legal move.
+  function hasAnyLegalMove(state) {
     const b = state.board;
-    const key = m => {
-      if (m.type === 'capture') return 100 + VALUES[b[m.to].rank];
-      if (m.type === 'move') return 10;
-      return 0;
-    };
-    return moves.slice().sort((x, y) => key(y) - key(x));
+    const color = state.colors[state.turn];
+    for (let i = 0; i < B.CELLS; i++) {
+      const p = b[i];
+      if (!p) continue;
+      if (!p.faceUp) return true;
+      if (!color || p.color !== color) continue;
+      const r = (i / B.COLS) | 0, c = i % B.COLS;
+      for (const [dr, dc] of B.DIRS) {
+        const rr = r + dr, cc = c + dc;
+        if (rr < 0 || rr >= B.ROWS || cc < 0 || cc >= B.COLS) continue;
+        const q = b[rr * B.COLS + cc];
+        if (!q || (q.faceUp && q.color !== color && B.canCapture(p, q))) return true;
+      }
+      if (p.rank === B.RANK.CANNON) {
+        for (const [dr, dc] of B.DIRS) {
+          let rr = r + dr, cc = c + dc, screened = false;
+          while (rr >= 0 && rr < B.ROWS && cc >= 0 && cc < B.COLS) {
+            const q = b[rr * B.COLS + cc];
+            if (q) {
+              if (!screened) screened = true;
+              else {
+                if (q.faceUp && q.color !== color) return true;
+                break;
+              }
+            }
+            rr += dr; cc += dc;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  // Capture-only move generator for quiescence search (anti-chase never blocks captures).
+  function getCaptureMoves(state) {
+    const moves = [];
+    const b = state.board;
+    const color = state.colors[state.turn];
+    if (!color) return moves;
+    for (let i = 0; i < B.CELLS; i++) {
+      const p = b[i];
+      if (!p || !p.faceUp || p.color !== color) continue;
+      const r = (i / B.COLS) | 0, c = i % B.COLS;
+      if (p.rank === B.RANK.CANNON) {
+        for (const [dr, dc] of B.DIRS) {
+          let rr = r + dr, cc = c + dc, screened = false;
+          while (rr >= 0 && rr < B.ROWS && cc >= 0 && cc < B.COLS) {
+            const j = rr * B.COLS + cc;
+            const q = b[j];
+            if (q) {
+              if (!screened) screened = true;
+              else {
+                if (q.faceUp && q.color !== color) moves.push({ type: 'capture', from: i, to: j });
+                break;
+              }
+            }
+            rr += dr; cc += dc;
+          }
+        }
+      } else {
+        for (const [dr, dc] of B.DIRS) {
+          const rr = r + dr, cc = c + dc;
+          if (rr < 0 || rr >= B.ROWS || cc < 0 || cc >= B.COLS) continue;
+          const j = rr * B.COLS + cc;
+          const q = b[j];
+          if (q && q.faceUp && q.color !== color && B.canCapture(p, q)) {
+            moves.push({ type: 'capture', from: i, to: j });
+          }
+        }
+      }
+    }
+    return moves;
+  }
+
+  // Order moves in place: captures by MVV-LVA, then plain moves, then flips.
+  function orderMoves(state, moves) {
+    const n = moves.length;
+    if (n <= 1) return moves;
+    const b = state.board;
+    for (let i = 0; i < n; i++) {
+      const m = moves[i];
+      if (m.type === 'capture') {
+        m._k = 1000 + VALUES[b[m.to].rank] * 10 - VALUES[b[m.from].rank];
+      } else if (m.type === 'move') {
+        m._k = 10;
+      } else {
+        m._k = 0;
+      }
+    }
+    // Insertion sort is fast for small Banqi move lists (~5–30 moves) and zero-allocation.
+    for (let i = 1; i < n; i++) {
+      const cur = moves[i];
+      const ck = cur._k;
+      let j = i - 1;
+      while (j >= 0 && moves[j]._k < ck) {
+        moves[j + 1] = moves[j];
+        j--;
+      }
+      moves[j + 1] = cur;
+    }
+    return moves;
   }
 
   // Value of `move` played from `state`, searching `depth` further plies.
+  // Mutates `state` in place and restores it before returning.
   function moveValue(state, move, pool, depth, alpha, beta, me) {
+    const mover = state.turn;
+    const prevQuiet = state.quietPlies;
+    const ch = state.chase[mover];
+    const prevChasePos = ch.pos;
+    const prevChaseCount = ch.count;
+
     if (move.type !== 'flip') {
-      return search(appliedMove(state, move), pool, depth, alpha, beta, me);
+      const b = state.board;
+      const captured = b[move.to];
+      b[move.to] = b[move.from];
+      b[move.from] = null;
+      if (move.type === 'capture') state.quietPlies = 0; else state.quietPlies++;
+      B.updateChase(state, move);
+      state.turn = 1 - mover;
+
+      const v = search(state, pool, depth, alpha, beta, me);
+
+      state.turn = mover;
+      b[move.from] = b[move.to];
+      b[move.to] = captured;
+      state.quietPlies = prevQuiet;
+      ch.pos = prevChasePos;
+      ch.count = prevChaseCount;
+      return v;
     }
+
     // Chance node: average over every piece the flipped one could be.
     let total = 0;
     for (const c of ['r', 'b']) for (let r = 0; r < 7; r++) total += pool[c][r];
     if (total === 0) return evaluate(state, pool, me); // shouldn't happen
+
+    const b = state.board;
+    const origPiece = b[move.index];
+    const revealed = { rank: 0, color: 'r', faceUp: true };
+    b[move.index] = revealed;
+    state.quietPlies = 0;
+    ch.pos = null;
+    ch.count = 0;
+    state.turn = 1 - mover;
+
+    const nextDepth = depth > 2 ? depth - 2 : 0;
     let ev = 0;
     for (const color of ['r', 'b']) {
+      revealed.color = color;
       for (let rank = 0; rank < 7; rank++) {
         const count = pool[color][rank];
         if (!count) continue;
-        const outcome = appliedFlip(state, move.index, rank, color);
+        revealed.rank = rank;
         pool[color][rank]--;
-        const v = search(outcome, pool, Math.max(0, depth - 2), -Infinity, Infinity, me);
+        const v = search(state, pool, nextDepth, -Infinity, Infinity, me);
         pool[color][rank]++;
         ev += (count / total) * v;
       }
     }
+
+    state.turn = mover;
+    b[move.index] = origPiece;
+    state.quietPlies = prevQuiet;
+    ch.pos = prevChasePos;
+    ch.count = prevChaseCount;
     return ev;
   }
 
@@ -136,8 +256,7 @@
   // captures extend the horizon. The pool is invariant across captures (a
   // capture never reveals a face-down piece), so it is threaded unchanged.
   function qsearch(state, pool, alpha, beta, me, qd) {
-    const moves = B.getLegalMoves(state);
-    if (moves.length === 0) {
+    if (!hasAnyLegalMove(state)) {
       const plyPenalty = QDEPTH - qd;
       return state.turn === me ? -(WIN - plyPenalty) : WIN - plyPenalty;
     }
@@ -151,11 +270,36 @@
       if (stand < beta) beta = stand;
     }
     if (qd <= 0) return stand;
-    const caps = moves.filter(m => m.type === 'capture');
+    const caps = getCaptureMoves(state);
     if (caps.length === 0) return stand;
+    orderMoves(state, caps);
+    const b = state.board;
+    const mover = state.turn;
+    const prevQuiet = state.quietPlies;
+    const ch = state.chase[mover];
+    const prevChasePos = ch.pos;
+    const prevChaseCount = ch.count;
+
     let best = stand;
-    for (const m of orderMoves(state, caps)) {
-      const v = qsearch(appliedMove(state, m), pool, alpha, beta, me, qd - 1);
+    for (let i = 0; i < caps.length; i++) {
+      const m = caps[i];
+      const captured = b[m.to];
+      b[m.to] = b[m.from];
+      b[m.from] = null;
+      state.quietPlies = 0;
+      ch.pos = null;
+      ch.count = 0;
+      state.turn = 1 - mover;
+
+      const v = qsearch(state, pool, alpha, beta, me, qd - 1);
+
+      state.turn = mover;
+      b[m.from] = b[m.to];
+      b[m.to] = captured;
+      state.quietPlies = prevQuiet;
+      ch.pos = prevChasePos;
+      ch.count = prevChaseCount;
+
       if (maximizing) {
         if (v > best) best = v;
         if (best > alpha) alpha = best;
@@ -172,16 +316,23 @@
     // Terminal checks in the same order as engine.applyMove: a side with no
     // legal move has lost; only then is a quiet-ply exhaustion a draw. (Doing
     // the draw test first would score a lost position as a draw.)
+    if (depth <= 0) {
+      if (!hasAnyLegalMove(state)) {
+        return state.turn === me ? -WIN : WIN;
+      }
+      if (state.quietPlies >= B.QUIET_PLY_LIMIT) return 0;
+      return qsearch(state, pool, alpha, beta, me, QDEPTH);
+    }
     const moves = B.getLegalMoves(state);
     if (moves.length === 0) {
       return state.turn === me ? -(WIN + depth) : WIN + depth;
     }
     if (state.quietPlies >= B.QUIET_PLY_LIMIT) return 0;
-    if (depth <= 0) return qsearch(state, pool, alpha, beta, me, QDEPTH);
+    orderMoves(state, moves);
     const maximizing = state.turn === me;
     let best = maximizing ? -Infinity : Infinity;
-    for (const m of orderMoves(state, moves)) {
-      const v = moveValue(state, m, pool, depth - 1, alpha, beta, me);
+    for (let i = 0; i < moves.length; i++) {
+      const v = moveValue(state, moves[i], pool, depth - 1, alpha, beta, me);
       if (maximizing) {
         if (v > best) best = v;
         if (best > alpha) alpha = best;
@@ -204,15 +355,17 @@
       return moves[Math.floor(rng() * moves.length)];
     }
     if (moves.length === 1) return moves[0];
-    const me = state.turn;
-    const pool = computePool(state);
+    const s = B.cloneState(state);
+    const me = s.turn;
+    const pool = computePool(s);
     let bestMoves = [], bestVal = -Infinity;
-    // Search every root move with a full window. Raising alpha as we go would
-    // let an inferior move's alpha-clipped fail-low bound land within epsilon
-    // of the best score and pollute the random tie-break set; the root has few
-    // moves, so exact values are cheap and worth more than the pruning.
-    for (const m of orderMoves(state, moves)) {
-      const v = moveValue(state, m, pool, depth - 1, -Infinity, Infinity, me);
+    // Pass alpha = bestVal - 1e-6 so inferior moves fail low strictly below
+    // the 1e-9 tie-break window while tied or better moves get exact values.
+    orderMoves(s, moves);
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
+      const alpha = bestVal > -Infinity ? bestVal - 1e-6 : -Infinity;
+      const v = moveValue(s, m, pool, depth - 1, alpha, Infinity, me);
       if (v > bestVal + 1e-9) {
         bestVal = v;
         bestMoves = [m];
@@ -220,7 +373,9 @@
         bestMoves.push(m);
       }
     }
-    return bestMoves[Math.floor(rng() * bestMoves.length)];
+    const chosen = bestMoves[Math.floor(rng() * bestMoves.length)];
+    delete chosen._k;
+    return chosen;
   }
 
   const BanqiAI = { chooseMove, evaluate, computePool, VALUES };

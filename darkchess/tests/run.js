@@ -307,5 +307,17 @@ test('qsearch recognizes terminal no-legal-move win after a forcing capture sequ
   assert.equal(m.type, 'move', `Expected Red to flee instead of suiciding last piece, got ${JSON.stringify(m)}`);
 });
 
+test('chooseMove does not mutate input state', () => {
+  const g = B.createGame(seededRng(77));
+  for (let i = 0; i < 8; i++) {
+    B.applyMove(g, B.getLegalMoves(g)[i % B.getLegalMoves(g).length]);
+  }
+  const before = JSON.stringify(g);
+  const m = AI.chooseMove(g, { depth: 3, rng: seededRng(5) });
+  assert.ok(m);
+  assert.equal(JSON.stringify(g), before);
+  assert.equal('_k' in m, false);
+});
+
 console.log(`\nTotal: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
