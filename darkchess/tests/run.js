@@ -256,5 +256,56 @@ test('AI takes an immediate winning capture', () => {
   assert.deepEqual(m, { type: 'capture', from: 1, to: 0 });
 });
 
+test('AI at Normal depth avoids flipping directly next to an enemy General when a safe flip exists', () => {
+  const s = emptyState(['b', 'r'], 1); // Red to move
+  s.board[9] = { rank: B.RANK.ADVISOR, color: 'r', faceUp: false }; // (1,1) next to Black General & Soldier
+  s.board[10] = { rank: B.RANK.GENERAL, color: 'b', faceUp: true };
+  s.board[1] = { rank: B.RANK.SOLDIER, color: 'b', faceUp: true };
+  s.board[31] = { rank: B.RANK.CHARIOT, color: 'r', faceUp: false }; // safe corner
+  s.board[24] = { rank: B.RANK.SOLDIER, color: 'r', faceUp: true };
+  syncCaptured(s);
+
+  for (let seed = 1; seed <= 10; seed++) {
+    const m = AI.chooseMove(s, { depth: 2, rng: seededRng(seed) });
+    assert.deepEqual(m, { type: 'flip', index: 31 });
+  }
+});
+
+test('qsearch recognizes terminal no-legal-move win after a forcing capture sequence', () => {
+  // Depth 1: Red moves (0,2)->(0,1) capturing Black Horse? No, test a 2-capture sequence inside qsearch:
+  // Red (turn 1) has Horse at (0,0) and Chariot at (0,3) [far].
+  // Black has ONLY 2 pieces: Horse at (0,1) and Horse at (0,2).
+  // Actually simpler: Red has 2 options at depth=1 (so ply 1 is depth=0 -> qsearch):
+  // Option A: Red General at (3,7) captures Black Advisor at (3,6) (+8 material), leaving Black Horse at (0,1) alive.
+  // Option B: Red Horse at (0,0) captures Black Horse at (0,1) (+3 material), which is followed in qsearch by
+  // Black's ONLY piece (Advisor at 3,6) capturing... wait, make Black's last piece eliminated on capture 2 inside qsearch!
+  // Let Red have Soldier(0,0) and General(0,2); Black has General(0,1) [ONLY Black piece!].
+  // At depth=1, Red capturing (0,0)x(0,1) already hits search(depth=0) terminal check.
+  // To test INSIDE qsearch (qd < QDEPTH): Red has Cannon at (0,0), screen at (0,1) [Red Horse], Black Chariot at (0,2),
+  // Black Advisor at (0,3)? Make Red lose its last piece on ply 2 inside qsearch vs survive!
+  // Red (turn 1) has ONLY 1 piece: Chariot at (0,1).
+  // Black has Horse at (0,0) [Red can capture] and General at (0,2) [immediately recaptures Red's ONLY piece in qsearch -> Red loses!].
+  // Red also has a quiet move (0,1)->(1,1) to escape Black General!
+  // Without terminal detection in qsearch, at depth=1:
+  //   - Capture (0,1)x(0,0): Red wins Horse (+3), Black General can't reach (0,0), wait — put Black General at (1,0)!
+  //   - Capture (0,1)x(0,0): Red wins Horse (+3), then in qsearch Black General (1,0)x(0,0) captures Red's LAST piece!
+  //     Material net = -4 + 3 = -1 (looks fine if Red had no other choice, or compared to losing a piece worth 8).
+  //   Let Red ALSO have an Elephant (worth 5.5) pinned? No, if Red has only 1 piece (Soldier worth 2):
+  //   Black has General at (0,0) [worth 11!] and Advisor at (1,0) [worth 8].
+  //   If Red Soldier (0,1) captures Black General (0,0), in qsearch Black Advisor (1,0) captures Red's LAST piece (0,0):
+  //   Static material change = +11 - 2 = +9 (looks HUGE!), BUT Red has 0 pieces left -> INSTANT LOSS (-10000)!
+  //   Whereas moving Red Soldier (0,1)->(0,2) survives!
+  const s = emptyState(['b', 'r'], 1); // Red to move
+  s.board[0] = { rank: B.RANK.GENERAL, color: 'b', faceUp: true };  // (0,0) worth 11
+  s.board[8] = { rank: B.RANK.ADVISOR, color: 'b', faceUp: true };  // (1,0) guards (0,0)
+  s.board[1] = { rank: B.RANK.SOLDIER, color: 'r', faceUp: true };  // (0,1) Red's ONLY piece!
+  syncCaptured(s);
+
+  // At depth=1, capturing General at (0,0) enters search(depth=0) -> qsearch -> Black Advisor recaptures -> Red has 0 moves (LOSS).
+  // Red MUST NOT commit suicide by capturing the General; it should flee to (0,2) or (1,1).
+  const m = AI.chooseMove(s, { depth: 1, rng: seededRng(1) });
+  assert.equal(m.type, 'move', `Expected Red to flee instead of suiciding last piece, got ${JSON.stringify(m)}`);
+});
+
 console.log(`\nTotal: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

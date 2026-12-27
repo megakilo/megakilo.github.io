@@ -120,9 +120,7 @@
         if (!count) continue;
         const outcome = appliedFlip(state, move.index, rank, color);
         pool[color][rank]--;
-        const v = depth <= 1
-          ? evaluate(outcome, pool, me)
-          : search(outcome, pool, depth - 2, -Infinity, Infinity, me);
+        const v = search(outcome, pool, Math.max(0, depth - 2), -Infinity, Infinity, me);
         pool[color][rank]++;
         ev += (count / total) * v;
       }
@@ -138,6 +136,11 @@
   // captures extend the horizon. The pool is invariant across captures (a
   // capture never reveals a face-down piece), so it is threaded unchanged.
   function qsearch(state, pool, alpha, beta, me, qd) {
+    const moves = B.getLegalMoves(state);
+    if (moves.length === 0) {
+      const plyPenalty = QDEPTH - qd;
+      return state.turn === me ? -(WIN - plyPenalty) : WIN - plyPenalty;
+    }
     const stand = evaluate(state, pool, me);
     const maximizing = state.turn === me;
     if (maximizing) {
@@ -148,7 +151,7 @@
       if (stand < beta) beta = stand;
     }
     if (qd <= 0) return stand;
-    const caps = B.getLegalMoves(state).filter(m => m.type === 'capture');
+    const caps = moves.filter(m => m.type === 'capture');
     if (caps.length === 0) return stand;
     let best = stand;
     for (const m of orderMoves(state, caps)) {
