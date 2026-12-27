@@ -319,5 +319,16 @@ test('chooseMove does not mutate input state', () => {
   assert.equal('_k' in m, false);
 });
 
+test('chooseMove respects timeLimitMs budget and returns a legal move', () => {
+  const g = B.createGame(seededRng(101));
+  for (let i = 0; i < 10; i++) {
+    B.applyMove(g, B.getLegalMoves(g)[i % B.getLegalMoves(g).length]);
+  }
+  const legal = B.getLegalMoves(g);
+  const m = AI.chooseMove(g, { depth: 6, timeLimitMs: 30, rng: seededRng(2) });
+  assert.ok(m);
+  assert.equal(legal.some(x => JSON.stringify(x) === JSON.stringify(m)), true);
+});
+
 console.log(`\nTotal: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

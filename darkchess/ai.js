@@ -12,10 +12,105 @@
   // Indexed by rank: Soldier, Cannon, Horse, Chariot, Elephant, Advisor, General.
   const VALUES = [2, 7, 3, 4, 5.5, 8, 11];
   const WIN = 10000;
+  const EVAL_BOUND = 100; // Strict bound on |evaluate()| when no terminal loss is reachable.
   const HIDDEN_DISCOUNT = 0.9;
   const MOBILITY_WEIGHT = 0.04;
   // Max plies a quiescence search chases a capture sequence past the horizon.
   const QDEPTH = 6;
+
+  // Transposition table (flat typed arrays, O(1) generation clear).
+  const TT_BITS = 17;
+  const TT_SIZE = 1 << TT_BITS;
+  const TT_MASK = TT_SIZE - 1;
+  const TT_EXACT = 1, TT_LOWER = 2, TT_UPPER = 3;
+  const ttKey1 = new Uint32Array(TT_SIZE);
+  const ttKey2 = new Uint32Array(TT_SIZE);
+  const ttDepth = new Int8Array(TT_SIZE);
+  const ttFlag = new Uint8Array(TT_SIZE);
+  const ttVal = new Float64Array(TT_SIZE);
+  const ttMove = new Int32Array(TT_SIZE);
+  const ttGen = new Uint16Array(TT_SIZE);
+  let curGen = 0;
+
+  // Deterministic 64-bit Zobrist tables (pair of 32-bit unsigned ints).
+  // Cell codes: 0 = empty, 1 = face-down (hidden rank/color NEVER hashed),
+  // 2..8 = face-up Red 0..6, 9..15 = face-up Black 0..6.
+  const zCell1 = new Uint32Array(32 * 16);
+  const zCell2 = new Uint32Array(32 * 16);
+  // Pool counts: color (0..1), rank (0..6), count (0..5) -> 84 entries.
+  const zPool1 = new Uint32Array(2 * 7 * 6);
+  const zPool2 = new Uint32Array(2 * 7 * 6);
+  // Chase per player: player (0..1), pos (0..32, 32 = null), count (0..CHASE_LIMIT).
+  const CHASE_SLOTS = 33 * (B.CHASE_LIMIT + 1);
+  const zChase1 = new Uint32Array(2 * CHASE_SLOTS);
+  const zChase2 = new Uint32Array(2 * CHASE_SLOTS);
+  let zTurn1 = 0, zTurn2 = 0;
+
+  (function initZobrist() {
+    let s = 0x9e3779b9;
+    function next32() {
+      s ^= s << 13;
+      s ^= s >>> 17;
+      s ^= s << 5;
+      return s >>> 0;
+    }
+    for (let i = 0; i < zCell1.length; i++) { zCell1[i] = next32(); zCell2[i] = next32(); }
+    for (let i = 0; i < zPool1.length; i++) { zPool1[i] = next32(); zPool2[i] = next32(); }
+    for (let i = 0; i < zChase1.length; i++) { zChase1[i] = next32(); zChase2[i] = next32(); }
+    zTurn1 = next32();
+    zTurn2 = next32();
+  })();
+
+  function cellCode(p) {
+    if (!p) return 0;
+    if (!p.faceUp) return 1;
+    return (p.color === 'r' ? 2 : 9) + p.rank;
+  }
+
+  function chaseSlot(player, pos, count) {
+    const pIdx = pos === null ? 32 : pos;
+    const cIdx = count >= B.CHASE_LIMIT ? B.CHASE_LIMIT : count;
+    return player * CHASE_SLOTS + pIdx * (B.CHASE_LIMIT + 1) + cIdx;
+  }
+
+  function computeHash(state, pool) {
+    let h1 = 0, h2 = 0;
+    const b = state.board;
+    for (let i = 0; i < B.CELLS; i++) {
+      const code = cellCode(b[i]);
+      if (code) {
+        const idx = (i << 4) + code;
+        h1 ^= zCell1[idx];
+        h2 ^= zCell2[idx];
+      }
+    }
+    for (let r = 0; r < 7; r++) {
+      const cr = pool.r[r];
+      const cb = pool.b[r];
+      const ir = r * 6 + cr;
+      const ib = 42 + r * 6 + cb;
+      h1 ^= zPool1[ir] ^ zPool1[ib];
+      h2 ^= zPool2[ir] ^ zPool2[ib];
+    }
+    if (state.chase) {
+      for (let pl = 0; pl < 2; pl++) {
+        const slot = chaseSlot(pl, state.chase[pl].pos, state.chase[pl].count);
+        h1 ^= zChase1[slot];
+        h2 ^= zChase2[slot];
+      }
+    }
+    if (state.turn === 1) {
+      h1 ^= zTurn1;
+      h2 ^= zTurn2;
+    }
+    return [h1 >>> 0, h2 >>> 0];
+  }
+
+  function packMove(m) {
+    if (!m) return 0;
+    if (m.type === 'flip') return 1 + m.index;
+    return 64 + (m.from << 5) + m.to;
+  }
 
   function computePool(state) {
     const pool = { r: B.RANK_COUNTS.slice(), b: B.RANK_COUNTS.slice() };
@@ -153,14 +248,16 @@
     return moves;
   }
 
-  // Order moves in place: captures by MVV-LVA, then plain moves, then flips.
-  function orderMoves(state, moves) {
+  // Order moves in place: TT best move first, then captures by MVV-LVA, then plain moves, then flips.
+  function orderMoves(state, moves, bestPacked) {
     const n = moves.length;
     if (n <= 1) return moves;
     const b = state.board;
     for (let i = 0; i < n; i++) {
       const m = moves[i];
-      if (m.type === 'capture') {
+      if (bestPacked && packMove(m) === bestPacked) {
+        m._k = 100000;
+      } else if (m.type === 'capture') {
         m._k = 1000 + VALUES[b[m.to].rank] * 10 - VALUES[b[m.from].rank];
       } else if (m.type === 'move') {
         m._k = 10;
@@ -168,7 +265,6 @@
         m._k = 0;
       }
     }
-    // Insertion sort is fast for small Banqi move lists (~5–30 moves) and zero-allocation.
     for (let i = 1; i < n; i++) {
       const cur = moves[i];
       const ck = cur._k;
@@ -182,28 +278,56 @@
     return moves;
   }
 
+  // Search control state (time budget & node counter).
+  let searchDeadline = 0;
+  let searchAborted = false;
+  let searchNodes = 0;
+
+  function checkTime() {
+    if (searchDeadline && (++searchNodes & 1023) === 0) {
+      if (performance.now() >= searchDeadline) searchAborted = true;
+    }
+    return searchAborted;
+  }
+
   // Value of `move` played from `state`, searching `depth` further plies.
   // Mutates `state` in place and restores it before returning.
-  function moveValue(state, move, pool, depth, alpha, beta, me) {
+  function moveValue(state, move, pool, depth, alpha, beta, me, h1, h2) {
     const mover = state.turn;
     const prevQuiet = state.quietPlies;
     const ch = state.chase[mover];
     const prevChasePos = ch.pos;
     const prevChaseCount = ch.count;
+    const oldChaseSlot = chaseSlot(mover, prevChasePos, prevChaseCount);
 
     if (move.type !== 'flip') {
       const b = state.board;
+      const piece = b[move.from];
       const captured = b[move.to];
-      b[move.to] = b[move.from];
+      const fromCode = cellCode(piece);
+      const toOldCode = cellCode(captured);
+
+      b[move.to] = piece;
       b[move.from] = null;
       if (move.type === 'capture') state.quietPlies = 0; else state.quietPlies++;
       B.updateChase(state, move);
       state.turn = 1 - mover;
 
-      const v = search(state, pool, depth, alpha, beta, me);
+      const newChaseSlot = chaseSlot(mover, ch.pos, ch.count);
+      const fi = (move.from << 4) + fromCode;
+      const tiNew = (move.to << 4) + fromCode;
+      let nh1 = h1 ^ zCell1[fi] ^ zCell1[tiNew] ^ zChase1[oldChaseSlot] ^ zChase1[newChaseSlot] ^ zTurn1;
+      let nh2 = h2 ^ zCell2[fi] ^ zCell2[tiNew] ^ zChase2[oldChaseSlot] ^ zChase2[newChaseSlot] ^ zTurn2;
+      if (toOldCode) {
+        const tiOld = (move.to << 4) + toOldCode;
+        nh1 ^= zCell1[tiOld];
+        nh2 ^= zCell2[tiOld];
+      }
+
+      const v = search(state, pool, depth, alpha, beta, me, nh1 >>> 0, nh2 >>> 0);
 
       state.turn = mover;
-      b[move.from] = b[move.to];
+      b[move.from] = piece;
       b[move.to] = captured;
       state.quietPlies = prevQuiet;
       ch.pos = prevChasePos;
@@ -211,9 +335,35 @@
       return v;
     }
 
-    // Chance node: average over every piece the flipped one could be.
+    // Chance node: average over every piece the flipped one could be, using
+    // Star1 pruning with exact value bounds. Use flat parallel arrays to avoid
+    // per-node object allocations.
     let total = 0;
-    for (const c of ['r', 'b']) for (let r = 0; r < 7; r++) total += pool[c][r];
+    let outLen = 0;
+    const outColor = new Uint8Array(14);
+    const outRank = new Uint8Array(14);
+    const outCount = new Uint8Array(14);
+    for (let ci = 0; ci < 2; ci++) {
+      const arr = ci === 0 ? pool.r : pool.b;
+      for (let rank = 0; rank < 7; rank++) {
+        const count = arr[rank];
+        if (count) {
+          total += count;
+          // Insertion sort descending by count so highest-probability outcomes
+          // shrink remaining uncertainty fastest for Star1 cutoffs.
+          let j = outLen++;
+          while (j > 0 && outCount[j - 1] < count) {
+            outColor[j] = outColor[j - 1];
+            outRank[j] = outRank[j - 1];
+            outCount[j] = outCount[j - 1];
+            j--;
+          }
+          outColor[j] = ci;
+          outRank[j] = rank;
+          outCount[j] = count;
+        }
+      }
+    }
     if (total === 0) return evaluate(state, pool, me); // shouldn't happen
 
     const b = state.board;
@@ -225,18 +375,64 @@
     ch.count = 0;
     state.turn = 1 - mover;
 
+    const newChaseSlot = chaseSlot(mover, null, 0);
+    const fdIdx = (move.index << 4) + 1;
+    const baseH1 = (h1 ^ zCell1[fdIdx] ^ zChase1[oldChaseSlot] ^ zChase1[newChaseSlot] ^ zTurn1) >>> 0;
+    const baseH2 = (h2 ^ zCell2[fdIdx] ^ zChase2[oldChaseSlot] ^ zChase2[newChaseSlot] ^ zTurn2) >>> 0;
+
     const nextDepth = depth > 2 ? depth - 2 : 0;
+    // If more than `nextDepth` face-down pieces remain AFTER this flip, no
+    // terminal no-legal-move loss (±WIN) can be reached anywhere in this
+    // subtree (face-down pieces are always legal flips and cannot be captured),
+    // so |v| is strictly bounded by EVAL_BOUND.
+    const bound = (total - 1 > nextDepth) ? EVAL_BOUND : (WIN + 64);
+    const L = -bound, U = bound;
+
     let ev = 0;
-    for (const color of ['r', 'b']) {
+    let remProb = 1;
+    for (let k = 0; k < outLen; k++) {
+      const ci = outColor[k];
+      const rank = outRank[k];
+      const count = outCount[k];
+      const p = count / total;
+      remProb -= p;
+      if (remProb < 0) remProb = 0;
+      const A = (alpha - ev - remProb * U) / p;
+      const Bv = (beta - ev - remProb * L) / p;
+      if (A >= U) { ev = ev + (p + remProb) * U; break; }
+      if (Bv <= L) { ev = ev + (p + remProb) * L; break; }
+      const childAlpha = A > L ? A : L;
+      const childBeta = Bv < U ? Bv : U;
+
+      const color = ci === 0 ? 'r' : 'b';
+      const arr = ci === 0 ? pool.r : pool.b;
       revealed.color = color;
-      for (let rank = 0; rank < 7; rank++) {
-        const count = pool[color][rank];
-        if (!count) continue;
-        revealed.rank = rank;
-        pool[color][rank]--;
-        const v = search(state, pool, nextDepth, -Infinity, Infinity, me);
-        pool[color][rank]++;
-        ev += (count / total) * v;
+      revealed.rank = rank;
+      const oldPoolCount = arr[rank];
+      arr[rank] = oldPoolCount - 1;
+
+      const revCode = (ci === 0 ? 2 : 9) + rank;
+      const revIdx = (move.index << 4) + revCode;
+      const pBase = ci * 42 + rank * 6;
+      const nh1 = (baseH1 ^ zCell1[revIdx] ^ zPool1[pBase + oldPoolCount] ^ zPool1[pBase + oldPoolCount - 1]) >>> 0;
+      const nh2 = (baseH2 ^ zCell2[revIdx] ^ zPool2[pBase + oldPoolCount] ^ zPool2[pBase + oldPoolCount - 1]) >>> 0;
+
+      const v = search(state, pool, nextDepth, childAlpha, childBeta, me, nh1, nh2);
+
+      arr[rank] = oldPoolCount;
+
+      if (searchAborted) {
+        ev = 0;
+        break;
+      }
+      ev += p * v;
+      if (v <= childAlpha && childAlpha > L && ev + remProb * U <= alpha) {
+        ev = ev + remProb * U;
+        break;
+      }
+      if (v >= childBeta && childBeta < U && ev + remProb * L >= beta) {
+        ev = ev + remProb * L;
+        break;
       }
     }
 
@@ -256,6 +452,7 @@
   // captures extend the horizon. The pool is invariant across captures (a
   // capture never reveals a face-down piece), so it is threaded unchanged.
   function qsearch(state, pool, alpha, beta, me, qd) {
+    if (checkTime()) return 0;
     if (!hasAnyLegalMove(state)) {
       const plyPenalty = QDEPTH - qd;
       return state.turn === me ? -(WIN - plyPenalty) : WIN - plyPenalty;
@@ -272,7 +469,7 @@
     if (qd <= 0) return stand;
     const caps = getCaptureMoves(state);
     if (caps.length === 0) return stand;
-    orderMoves(state, caps);
+    orderMoves(state, caps, 0);
     const b = state.board;
     const mover = state.turn;
     const prevQuiet = state.quietPlies;
@@ -300,6 +497,7 @@
       ch.pos = prevChasePos;
       ch.count = prevChaseCount;
 
+      if (searchAborted) return 0;
       if (maximizing) {
         if (v > best) best = v;
         if (best > alpha) alpha = best;
@@ -312,7 +510,8 @@
     return best;
   }
 
-  function search(state, pool, depth, alpha, beta, me) {
+  function search(state, pool, depth, alpha, beta, me, h1, h2) {
+    if (checkTime()) return 0;
     // Terminal checks in the same order as engine.applyMove: a side with no
     // legal move has lost; only then is a quiet-ply exhaustion a draw. (Doing
     // the draw test first would score a lost position as a draw.)
@@ -323,49 +522,77 @@
       if (state.quietPlies >= B.QUIET_PLY_LIMIT) return 0;
       return qsearch(state, pool, alpha, beta, me, QDEPTH);
     }
+
+    const drawRisk = state.quietPlies + depth >= B.QUIET_PLY_LIMIT;
+    const ttIdx = h1 & TT_MASK;
+    let ttBestPacked = 0;
+    if (!drawRisk && ttGen[ttIdx] === curGen && ttKey1[ttIdx] === h1 && ttKey2[ttIdx] === h2) {
+      ttBestPacked = ttMove[ttIdx];
+      if (ttDepth[ttIdx] >= depth) {
+        const flag = ttFlag[ttIdx];
+        const val = ttVal[ttIdx];
+        if (flag === TT_EXACT) return val;
+        if (flag === TT_LOWER) {
+          if (val >= beta) return val;
+          if (val > alpha) alpha = val;
+        } else if (flag === TT_UPPER) {
+          if (val <= alpha) return val;
+          if (val < beta) beta = val;
+        }
+        if (alpha >= beta) return val;
+      }
+    }
+
     const moves = B.getLegalMoves(state);
     if (moves.length === 0) {
       return state.turn === me ? -(WIN + depth) : WIN + depth;
     }
     if (state.quietPlies >= B.QUIET_PLY_LIMIT) return 0;
-    orderMoves(state, moves);
+
+    const origAlpha = alpha;
+    const origBeta = beta;
+    orderMoves(state, moves, ttBestPacked);
     const maximizing = state.turn === me;
     let best = maximizing ? -Infinity : Infinity;
+    let bestMove = null;
     for (let i = 0; i < moves.length; i++) {
-      const v = moveValue(state, moves[i], pool, depth - 1, alpha, beta, me);
+      const m = moves[i];
+      const v = moveValue(state, m, pool, depth - 1, alpha, beta, me, h1, h2);
+      if (searchAborted) return 0;
       if (maximizing) {
-        if (v > best) best = v;
+        if (v > best) { best = v; bestMove = m; }
         if (best > alpha) alpha = best;
       } else {
-        if (v < best) best = v;
+        if (v < best) { best = v; bestMove = m; }
         if (best < beta) beta = best;
       }
       if (alpha >= beta) break;
     }
+
+    // Store in TT when not near the 40-ply draw horizon and not a depth-dependent win score.
+    if (!drawRisk && !searchAborted && Math.abs(best) < WIN / 2) {
+      let flag = TT_EXACT;
+      if (best <= origAlpha) flag = TT_UPPER;
+      else if (best >= origBeta) flag = TT_LOWER;
+      ttKey1[ttIdx] = h1;
+      ttKey2[ttIdx] = h2;
+      ttDepth[ttIdx] = depth;
+      ttFlag[ttIdx] = flag;
+      ttVal[ttIdx] = best;
+      ttMove[ttIdx] = packMove(bestMove);
+      ttGen[ttIdx] = curGen;
+    }
     return best;
   }
 
-  function chooseMove(state, opts = {}) {
-    const depth = opts.depth ?? 4;
-    const rng = opts.rng ?? Math.random;
-    const moves = B.getLegalMoves(state);
-    if (moves.length === 0) return null;
-    if (state.colors[0] === null) {
-      // Opening flip: nothing is known yet, pick any face-down piece.
-      return moves[Math.floor(rng() * moves.length)];
-    }
-    if (moves.length === 1) return moves[0];
-    const s = B.cloneState(state);
-    const me = s.turn;
-    const pool = computePool(s);
-    let bestMoves = [], bestVal = -Infinity;
-    // Pass alpha = bestVal - 1e-6 so inferior moves fail low strictly below
-    // the 1e-9 tie-break window while tied or better moves get exact values.
-    orderMoves(s, moves);
+  function searchRoot(s, moves, pool, depth, me, h1, h2) {
+    let bestMoves = [];
+    let bestVal = -Infinity;
     for (let i = 0; i < moves.length; i++) {
       const m = moves[i];
       const alpha = bestVal > -Infinity ? bestVal - 1e-6 : -Infinity;
-      const v = moveValue(s, m, pool, depth - 1, alpha, Infinity, me);
+      const v = moveValue(s, m, pool, depth - 1, alpha, Infinity, me, h1, h2);
+      if (searchAborted) return null;
       if (v > bestVal + 1e-9) {
         bestVal = v;
         bestMoves = [m];
@@ -373,6 +600,76 @@
         bestMoves.push(m);
       }
     }
+    return { bestMoves, bestVal };
+  }
+
+  function chooseMove(state, opts = {}) {
+    const maxDepth = opts.depth ?? 4;
+    const rng = opts.rng ?? Math.random;
+    const timeLimitMs = opts.timeLimitMs ?? 0;
+    const moves = B.getLegalMoves(state);
+    if (moves.length === 0) return null;
+    if (state.colors[0] === null) {
+      // Opening flip: nothing is known yet, pick any face-down piece.
+      return moves[Math.floor(rng() * moves.length)];
+    }
+    if (moves.length === 1) return moves[0];
+
+    const s = B.cloneState(state);
+    const me = s.turn;
+    const pool = computePool(s);
+    const [h1, h2] = computeHash(s, pool);
+    curGen = (curGen + 1) & 0xffff;
+    if (curGen === 0) {
+      ttGen.fill(0);
+      curGen = 1;
+    }
+
+    searchNodes = 0;
+    searchAborted = false;
+    searchDeadline = timeLimitMs > 0 ? performance.now() + timeLimitMs : 0;
+
+    orderMoves(s, moves, 0);
+
+    let result = null;
+    // Use iterative deepening when a time budget is active so we always return
+    // the deepest completed search within budget. For fixed-depth calls, run a
+    // single cheap pre-pass at depth 2 (when maxDepth >= 5) to seed the PV move
+    // without paying the full cost of depth 3 & 4 on flip-heavy boards.
+    const depths = [];
+    if (timeLimitMs > 0) {
+      for (let d = Math.min(2, maxDepth); d <= maxDepth; d++) depths.push(d);
+    } else if (maxDepth >= 5) {
+      depths.push(2, maxDepth);
+    } else {
+      depths.push(maxDepth);
+    }
+    for (let di = 0; di < depths.length; di++) {
+      const d = depths[di];
+      // Never abort the very first iteration so we always have a valid result.
+      const savedDeadline = searchDeadline;
+      if (di === 0) searchDeadline = 0;
+      const res = searchRoot(s, moves, pool, d, me, h1, h2);
+      searchDeadline = savedDeadline;
+      if (!res) break;
+      result = res;
+      // Promote the current best move to the front of root moves for the next depth.
+      if (di + 1 < depths.length && res.bestMoves.length > 0) {
+        const pvIdx = moves.indexOf(res.bestMoves[0]);
+        if (pvIdx > 0) {
+          const pv = moves[pvIdx];
+          for (let j = pvIdx; j > 0; j--) moves[j] = moves[j - 1];
+          moves[0] = pv;
+        }
+      }
+      if (Math.abs(res.bestVal) >= WIN / 2) break; // forced win/loss found
+      if (searchDeadline && performance.now() >= searchDeadline) break;
+    }
+
+    searchDeadline = 0;
+    searchAborted = false;
+
+    const bestMoves = result ? result.bestMoves : [moves[0]];
     const chosen = bestMoves[Math.floor(rng() * bestMoves.length)];
     delete chosen._k;
     return chosen;
