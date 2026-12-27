@@ -330,5 +330,42 @@ test('chooseMove respects timeLimitMs budget and returns a legal move', () => {
   assert.equal(legal.some(x => JSON.stringify(x) === JSON.stringify(m)), true);
 });
 
+test('evaluate adjusts Soldier and General value based on remaining threats and rewards endgame proximity', () => {
+  // Soldier is worth more when enemy General is alive than when it is gone
+  const sWithGen = emptyState(['r', 'b'], 0);
+  sWithGen.board[0] = { rank: B.RANK.SOLDIER, color: 'r', faceUp: true };
+  sWithGen.board[31] = { rank: B.RANK.GENERAL, color: 'b', faceUp: true };
+  syncCaptured(sWithGen);
+  const sNoGen = emptyState(['r', 'b'], 0);
+  sNoGen.board[0] = { rank: B.RANK.SOLDIER, color: 'r', faceUp: true };
+  sNoGen.board[31] = { rank: B.RANK.CHARIOT, color: 'b', faceUp: true };
+  syncCaptured(sNoGen);
+  // Compare Red Soldier marginal value by adding a second Red Soldier to each
+  const baseWith = AI.evaluate(sWithGen, AI.computePool(sWithGen), 0);
+  sWithGen.board[16] = { rank: B.RANK.SOLDIER, color: 'r', faceUp: true };
+  syncCaptured(sWithGen);
+  const deltaWith = AI.evaluate(sWithGen, AI.computePool(sWithGen), 0) - baseWith;
+
+  const baseNo = AI.evaluate(sNoGen, AI.computePool(sNoGen), 0);
+  sNoGen.board[16] = { rank: B.RANK.SOLDIER, color: 'r', faceUp: true };
+  syncCaptured(sNoGen);
+  const deltaNo = AI.evaluate(sNoGen, AI.computePool(sNoGen), 0) - baseNo;
+  assert.ok(deltaWith > deltaNo + 0.5, `Expected Soldier delta with enemy General (${deltaWith}) > without (${deltaNo})`);
+
+  // Endgame proximity: Red Chariot closer to Black Horse scores higher than far away
+  const sNear = emptyState(['r', 'b'], 0);
+  sNear.board[9] = { rank: B.RANK.CHARIOT, color: 'r', faceUp: true };   // (1,1)
+  sNear.board[11] = { rank: B.RANK.HORSE, color: 'b', faceUp: true };    // (1,3), dist 2
+  syncCaptured(sNear);
+  const sFar = emptyState(['r', 'b'], 0);
+  sFar.board[9] = { rank: B.RANK.CHARIOT, color: 'r', faceUp: true };    // (1,1)
+  sFar.board[14] = { rank: B.RANK.HORSE, color: 'b', faceUp: true };     // (1,6), dist 5
+  syncCaptured(sFar);
+  assert.ok(
+    AI.evaluate(sNear, AI.computePool(sNear), 0) > AI.evaluate(sFar, AI.computePool(sFar), 0),
+    'Expected predator closer to prey in endgame to score higher',
+  );
+});
+
 console.log(`\nTotal: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

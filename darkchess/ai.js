@@ -15,6 +15,13 @@
   const EVAL_BOUND = 100; // Strict bound on |evaluate()| when no terminal loss is reachable.
   const HIDDEN_DISCOUNT = 0.9;
   const MOBILITY_WEIGHT = 0.04;
+  // Dynamic value adjustments: Soldiers lose value once the enemy General is gone;
+  // a General with no opposing Soldiers or Cannons left is much harder to contest.
+  const SOLDIER_NO_GENERAL_VALUE = 1.1;
+  const GENERAL_UNCONTESTED_BONUS = 2.0;
+  // Endgame predator-prey proximity weight (active once all pieces are revealed)
+  // so the winning side actively corners smaller enemy pieces instead of shuffling.
+  const PROXIMITY_WEIGHT = 0.035;
   // Max plies a quiescence search chases a capture sequence past the horizon.
   const QDEPTH = 6;
 
@@ -159,14 +166,82 @@
     const myColor = state.colors[me];
     if (!myColor) return 0;
     const oppColor = B.otherColor(myColor);
-    let score = 0;
-    for (const p of state.board) {
-      if (p && p.faceUp) score += p.color === myColor ? VALUES[p.rank] : -VALUES[p.rank];
-    }
+    const b = state.board;
+
+    let myGen = pool[myColor][B.RANK.GENERAL];
+    let oppGen = pool[oppColor][B.RANK.GENERAL];
+    let myAntiGen = pool[myColor][B.RANK.SOLDIER] + pool[myColor][B.RANK.CANNON];
+    let oppAntiGen = pool[oppColor][B.RANK.SOLDIER] + pool[oppColor][B.RANK.CANNON];
+    let totalHidden = 0;
     for (let rank = 0; rank < 7; rank++) {
-      score += (pool[myColor][rank] - pool[oppColor][rank]) * VALUES[rank] * HIDDEN_DISCOUNT;
+      totalHidden += pool.r[rank] + pool.b[rank];
+    }
+
+    let score = 0;
+    let mySoldiers = 0, oppSoldiers = 0;
+    let myGenUp = 0, oppGenUp = 0;
+    for (let i = 0; i < B.CELLS; i++) {
+      const p = b[i];
+      if (!p || !p.faceUp) continue;
+      const r = p.rank;
+      if (p.color === myColor) {
+        if (r === B.RANK.SOLDIER) { mySoldiers++; myAntiGen++; }
+        else if (r === B.RANK.GENERAL) { myGenUp++; myGen++; }
+        else {
+          if (r === B.RANK.CANNON) myAntiGen++;
+          score += VALUES[r];
+        }
+      } else {
+        if (r === B.RANK.SOLDIER) { oppSoldiers++; oppAntiGen++; }
+        else if (r === B.RANK.GENERAL) { oppGenUp++; oppGen++; }
+        else {
+          if (r === B.RANK.CANNON) oppAntiGen++;
+          score -= VALUES[r];
+        }
+      }
+    }
+
+    const mySoldierVal = oppGen > 0 ? VALUES[B.RANK.SOLDIER] : SOLDIER_NO_GENERAL_VALUE;
+    const oppSoldierVal = myGen > 0 ? VALUES[B.RANK.SOLDIER] : SOLDIER_NO_GENERAL_VALUE;
+    const myGeneralVal = VALUES[B.RANK.GENERAL] + (oppAntiGen === 0 ? GENERAL_UNCONTESTED_BONUS : 0);
+    const oppGeneralVal = VALUES[B.RANK.GENERAL] + (myAntiGen === 0 ? GENERAL_UNCONTESTED_BONUS : 0);
+
+    score += mySoldiers * mySoldierVal - oppSoldiers * oppSoldierVal;
+    score += myGenUp * myGeneralVal - oppGenUp * oppGeneralVal;
+
+    for (let rank = 0; rank < 7; rank++) {
+      const myV = rank === B.RANK.SOLDIER ? mySoldierVal
+        : (rank === B.RANK.GENERAL ? myGeneralVal : VALUES[rank]);
+      const oppV = rank === B.RANK.SOLDIER ? oppSoldierVal
+        : (rank === B.RANK.GENERAL ? oppGeneralVal : VALUES[rank]);
+      score += (pool[myColor][rank] * myV - pool[oppColor][rank] * oppV) * HIDDEN_DISCOUNT;
     }
     score += MOBILITY_WEIGHT * (countMoves(state, myColor) - countMoves(state, oppColor));
+
+    // Endgame predator-prey proximity: once all pieces are revealed, nudge
+    // dominant pieces toward strictly weaker enemy pieces to convert wins.
+    if (totalHidden === 0) {
+      let prox = 0;
+      for (let i = 0; i < B.CELLS; i++) {
+        const p = b[i];
+        if (!p || !p.faceUp || p.rank === B.RANK.CANNON) continue;
+        const r1 = (i / B.COLS) | 0, c1 = i % B.COLS;
+        let minDist = 12;
+        for (let j = 0; j < B.CELLS; j++) {
+          const q = b[j];
+          if (!q || !q.faceUp || q.color === p.color) continue;
+          if (B.canCapture(p, q) && !B.canCapture(q, p)) {
+            const d = Math.abs(r1 - ((j / B.COLS) | 0)) + Math.abs(c1 - (j % B.COLS));
+            if (d < minDist) minDist = d;
+          }
+        }
+        if (minDist < 12) {
+          const bonus = 10 - minDist;
+          prox += p.color === myColor ? bonus : -bonus;
+        }
+      }
+      score += PROXIMITY_WEIGHT * prox;
+    }
     return score;
   }
 
